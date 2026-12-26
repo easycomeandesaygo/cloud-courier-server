@@ -85,8 +85,34 @@ def init_db():
             claimed INTEGER DEFAULT 0,
             created_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS clash_bases (
+            uid TEXT PRIMARY KEY,
+            nickname TEXT NOT NULL,
+            provider TEXT DEFAULT 'guest',
+            hall_lv INTEGER DEFAULT 1,
+            trophies INTEGER DEFAULT 200,
+            pet_stage INTEGER DEFAULT 0,
+            layout_json TEXT NOT NULL,
+            updated_at INTEGER DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS clash_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            attacker_uid TEXT NOT NULL,
+            attacker_name TEXT NOT NULL,
+            attacker_layout TEXT DEFAULT '',
+            defender_uid TEXT NOT NULL,
+            defender_name TEXT NOT NULL,
+            stars INTEGER DEFAULT 0,
+            pct INTEGER DEFAULT 0,
+            gold INTEGER DEFAULT 0,
+            elx INTEGER DEFAULT 0,
+            cup_delta INTEGER DEFAULT 0,
+            is_revenge INTEGER DEFAULT 0,
+            revenged INTEGER DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
     """)
-    # Seed 5 Academy Benchmark Pilots so Leaderboard has initial milestones
+    # Seed 5 Academy Benchmark Pilots so Leaderboard & 3D Clash Cloud Matchmaking have rich initial citadels
     seeds = [
         ("NPC801", "official", "npc_1", "苍穹领航·陆离", 28, 2750, 1680, 42, 50, 25, 4, 2640),
         ("NPC802", "official", "npc_2", "星柠教官", 24, 2340, 1520, 34, 41, 20, 3, 2160),
@@ -101,6 +127,38 @@ def init_db():
                (uid, provider, openid, nickname, level, xp, rank_rp, wins, matches, pet_lv, pet_stage, bond_xp, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (uid, prov, oid, nick, lv, xp, rp, w, m, plv, pst, bxp, now),
+        )
+    npc_bases = [
+        ("NPC805", "晴风学伴·安可", "official", 2, 260, 1, [
+            ["hall",2,4,4],["vault",2,4,3],["mine",2,2,4],["elixir",2,6,4],["barracks",2,4,6],["lab",1,5,6],
+            ["cannon",2,3,5],["archer",2,5,3],["tesla",1,5,5],["wall",2,3,3],["wall",2,6,3],["wall",2,3,6],["wall",2,6,6]
+        ]),
+        ("NPC804", "琥珀机长·林澈", "official", 3, 480, 2, [
+            ["hall",3,4,4],["vault",3,4,2],["mine",3,2,4],["mine",2,7,4],["elixir",3,6,4],["barracks",3,4,6],["lab",2,2,6],
+            ["cannon",3,3,5],["cannon",2,5,4],["archer",3,5,3],["tesla",2,5,5],["mortar",2,3,4],
+            ["wall",3,3,3],["wall",3,4,3],["wall",3,5,2],["wall",3,2,5],["wall",3,6,5],["wall",3,3,6]
+        ]),
+        ("NPC803", "极光信使·苏沐", "official", 4, 760, 3, [
+            ["hall",4,4,4],["vault",4,4,3],["mine",4,2,4],["mine",3,7,4],["elixir",4,4,6],["elixir",3,6,2],["barracks",4,6,6],["lab",3,2,6],
+            ["cannon",4,3,5],["cannon",3,5,4],["archer",4,5,3],["archer",3,2,3],["tesla",3,5,5],["mortar",3,3,4],
+            ["wall",3,2,2],["wall",3,3,2],["wall",3,5,2],["wall",3,6,3],["wall",3,2,5],["wall",3,3,6],["wall",3,5,6],["wall",3,6,5]
+        ]),
+        ("NPC802", "星柠教官", "official", 5, 1080, 3, [
+            ["hall",5,4,4],["vault",5,4,3],["mine",5,2,4],["mine",4,7,4],["elixir",5,4,6],["elixir",4,6,2],["barracks",5,6,6],["lab",4,2,6],
+            ["cannon",5,3,5],["cannon",4,6,4],["archer",5,5,3],["archer",4,2,3],["tesla",4,5,5],["tesla",4,3,3],["mortar",4,3,4],["mortar",3,5,4],
+            ["wall",4,2,2],["wall",4,3,2],["wall",4,4,2],["wall",4,5,2],["wall",4,6,3],["wall",4,2,5],["wall",4,3,6],["wall",4,5,6],["wall",4,6,5]
+        ]),
+        ("NPC801", "苍穹领航·陆离", "official", 6, 1460, 4, [
+            ["hall",6,4,4],["vault",6,4,3],["mine",6,1,4],["mine",5,7,4],["elixir",6,4,7],["elixir",5,4,1],["barracks",6,6,6],["lab",5,2,6],
+            ["cannon",6,3,5],["cannon",5,6,4],["archer",6,5,3],["archer",5,2,3],["tesla",5,5,5],["tesla",5,3,3],["mortar",5,3,4],["mortar",5,5,4],
+            ["wall",5,2,2],["wall",5,3,2],["wall",5,4,2],["wall",5,5,2],["wall",5,6,2],["wall",5,2,5],["wall",5,3,6],["wall",5,4,6],["wall",5,5,6],["wall",5,6,5]
+        ]),
+    ]
+    for uid, nick, prov, hlv, cups, pst, lay in npc_bases:
+        conn.execute(
+            """INSERT OR IGNORE INTO clash_bases (uid, nickname, provider, hall_lv, trophies, pet_stage, layout_json, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (uid, nick, prov, hlv, cups, pst, json.dumps(lay, ensure_ascii=False), now),
         )
     conn.commit()
     return conn
@@ -215,6 +273,58 @@ def upsert_oauth_user(provider: str, openid: str, nickname: str, bind_token: str
     created = dict(DB.execute("SELECT * FROM users WHERE uid=?", (uid,)).fetchone())
     return created, issue_session(uid)
 
+
+def sanitize_clash_layout(raw_blds) -> tuple[list, int]:
+    allowed = {"hall", "mine", "elixir", "vault", "barracks", "lab", "cannon", "archer", "tesla", "mortar", "wall"}
+    out = []
+    used = set()
+    hall_lv = 1
+    if not isinstance(raw_blds, list):
+        return out, hall_lv
+    for item in raw_blds[:48]:
+        if isinstance(item, dict):
+            btype = str(item.get("type", "wall"))
+            lv = int(item.get("lv", 1))
+            gx = int(item.get("gx", 0))
+            gz = int(item.get("gz", 0))
+        elif isinstance(item, (list, tuple)) and len(item) >= 4:
+            btype, lv, gx, gz = str(item[0]), int(item[1]), int(item[2]), int(item[3])
+        else:
+            continue
+        if btype not in allowed:
+            btype = "wall"
+        lv = max(1, min(10, lv))
+        gx = max(0, min(9, gx))
+        gz = max(0, min(9, gz))
+        if (gx, gz) in used:
+            continue
+        used.add((gx, gz))
+        if btype == "hall":
+            hall_lv = lv
+        out.append([btype, lv, gx, gz])
+    return out, hall_lv
+
+
+def upsert_user_clash_base(u: dict, clash_obj: dict, pet_stage: int = 0):
+    if not isinstance(clash_obj, dict):
+        return
+    clean_lay, hall_lv = sanitize_clash_layout(clash_obj.get("buildings", []))
+    if len(clean_lay) < 3:
+        return
+    cups = max(0, min(99999, int(clash_obj.get("trophies", 200))))
+    DB.execute(
+        """INSERT INTO clash_bases (uid, nickname, provider, hall_lv, trophies, pet_stage, layout_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(uid) DO UPDATE SET
+             nickname=excluded.nickname,
+             provider=excluded.provider,
+             hall_lv=excluded.hall_lv,
+             trophies=excluded.trophies,
+             pet_stage=excluded.pet_stage,
+             layout_json=excluded.layout_json,
+             updated_at=excluded.updated_at""",
+        (u["uid"], u["nickname"], u["provider"], hall_lv, cups, pet_stage, json.dumps(clean_lay, ensure_ascii=False), int(time.time())),
+    )
 
 def http_get_json(url: str) -> dict:
     with urllib.request.urlopen(url, timeout=8) as resp:
@@ -691,6 +801,8 @@ async def handle_http_api(method: str, path: str, query: dict, headers: dict, bo
                WHERE uid=?""",
             (in_nick, in_lv, in_xp, in_pet_lv, in_pet_st, in_bond_xp, save_str, now, u["uid"]),
         )
+        if isinstance(save_obj, dict) and isinstance(save_obj.get("clash"), dict):
+            upsert_user_clash_base({**u, "nickname": in_nick}, save_obj["clash"], in_pet_st)
         DB.commit()
         fresh = dict(DB.execute("SELECT * FROM users WHERE uid=?", (u["uid"],)).fetchone())
         cloud_save = None
@@ -753,7 +865,149 @@ async def handle_http_api(method: str, path: str, query: dict, headers: dict, bo
         fresh = dict(DB.execute("SELECT * FROM users WHERE uid=?", (u["uid"],)).fetchone())
         return json_response(200, {"ok": True, "profile": public_profile(fresh)})
 
-    # Global Sky Ladder & Co-op Bond Leaderboard
+    # 3D Clash Base Sync, Live Player Base Matchmaking, Battle Logs & Revenge Raid!
+    if path == "/api/clash/sync" and method == "POST":
+        u = user_by_token(bearer)
+        if not u:
+            return json_response(401, {"ok": False, "error": "请先登录账号"})
+        upsert_user_clash_base(u, data, int(data.get("petStage", u.get("pet_stage", 0))))
+        DB.commit()
+        return json_response(200, {"ok": True})
+
+    if path == "/api/clash/match":
+        u = user_by_token(bearer)
+        my_uid = u["uid"] if u else ""
+        want_cups = max(0, int(query.get("trophies", "240") or 240))
+        excl = {x.strip() for x in str(query.get("exclude", "")).split(",") if x.strip()}
+        if my_uid:
+            excl.add(my_uid)
+        rows = DB.execute("SELECT * FROM clash_bases").fetchall()
+        cands = [dict(r) for r in rows if r["uid"] not in excl]
+        if not cands:
+            cands = [dict(r) for r in rows if r["uid"] != my_uid] or [dict(r) for r in rows]
+        if not cands:
+            return json_response(404, {"ok": False, "error": "暂无可匹配的云端城池"})
+        # Prefer real player bases & close trophy range with slight randomness
+        cands.sort(key=lambda r: abs(r["trophies"] - want_cups) + (80 if r["provider"] == "official" else 0) + random.randint(0, 140))
+        pick = cands[0]
+        try:
+            blds = json.loads(pick["layout_json"])
+        except Exception:
+            blds = []
+        hlv = max(1, int(pick["hall_lv"]))
+        return json_response(200, {
+            "ok": True,
+            "rival": {
+                "isCloud": True,
+                "uid": pick["uid"],
+                "name": pick["nickname"],
+                "provider": pick["provider"],
+                "hallLv": hlv,
+                "trophies": pick["trophies"],
+                "petStage": pick["pet_stage"],
+                "lootGold": 320 + hlv * 125,
+                "lootElx": 300 + hlv * 120,
+                "winCups": 24 + min(16, hlv * 2),
+                "buildings": blds,
+            },
+        })
+
+    if path == "/api/clash/report" and method == "POST":
+        u = user_by_token(bearer)
+        if not u:
+            return json_response(401, {"ok": False, "error": "请先登录账号"})
+        def_uid = str(data.get("defenderUid", "")).strip()
+        def_row = DB.execute("SELECT * FROM clash_bases WHERE uid=?", (def_uid,)).fetchone()
+        def_name = def_row["nickname"] if def_row else str(data.get("defenderName", "云海城主"))[:16]
+        stars = max(0, min(3, int(data.get("stars", 0))))
+        pct = max(0, min(100, int(data.get("pct", 0))))
+        gold = max(0, min(5000, int(data.get("gold", 0))))
+        elx = max(0, min(5000, int(data.get("elx", 0))))
+        cup_delta = max(-30, min(60, int(data.get("cupDelta", 0))))
+        rev_id = int(data.get("revengeLogId", 0) or 0)
+        att_lay, att_hlv = sanitize_clash_layout(data.get("attackerBuildings", []))
+        now = int(time.time())
+        if att_lay:
+            my_cups = max(0, int(data.get("attackerTrophies", 200)))
+            upsert_user_clash_base(u, {"buildings": att_lay, "trophies": my_cups}, u.get("pet_stage", 0))
+        if rev_id > 0:
+            DB.execute("UPDATE clash_logs SET revenged=1 WHERE id=? AND defender_uid=?", (rev_id, u["uid"]))
+        if def_row and def_row["provider"] != "official" and cup_delta > 0:
+            new_def_cups = max(100, def_row["trophies"] - min(10, max(2, cup_delta // 3)))
+            DB.execute("UPDATE clash_bases SET trophies=? WHERE uid=?", (new_def_cups, def_uid))
+        DB.execute(
+            """INSERT INTO clash_logs
+               (attacker_uid, attacker_name, attacker_layout, defender_uid, defender_name, stars, pct, gold, elx, cup_delta, is_revenge, revenged, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+            (
+                u["uid"],
+                u["nickname"],
+                json.dumps(att_lay, ensure_ascii=False) if att_lay else "",
+                def_uid or "AI",
+                def_name,
+                stars,
+                pct,
+                gold,
+                elx,
+                cup_delta,
+                1 if rev_id > 0 else 0,
+                now,
+            ),
+        )
+        DB.commit()
+        if def_uid:
+            await notify_user_online(def_uid, {
+                "type": "clash_attacked",
+                "attackerName": u["nickname"],
+                "stars": stars,
+                "pct": pct,
+            })
+        return json_response(200, {"ok": True})
+
+    if path == "/api/clash/logs":
+        u = user_by_token(bearer)
+        if not u:
+            return json_response(401, {"ok": False, "error": "请先登录账号"})
+        defs = []
+        for r in DB.execute("SELECT * FROM clash_logs WHERE defender_uid=? ORDER BY id DESC LIMIT 15", (u["uid"],)).fetchall():
+            lay = []
+            if r["attacker_layout"]:
+                try:
+                    lay = json.loads(r["attacker_layout"])
+                except Exception:
+                    lay = []
+            defs.append({
+                "id": r["id"],
+                "attackerUid": r["attacker_uid"],
+                "attackerName": r["attacker_name"],
+                "stars": r["stars"],
+                "pct": r["pct"],
+                "gold": r["gold"],
+                "elx": r["elx"],
+                "isRevenge": bool(r["is_revenge"]),
+                "revenged": bool(r["revenged"]),
+                "canRevenge": (not r["revenged"]) and (not r["is_revenge"]) and len(lay) >= 3,
+                "attackerBuildings": lay,
+                "ts": r["created_at"],
+            })
+        atks = [
+            {
+                "id": r["id"],
+                "defenderUid": r["defender_uid"],
+                "defenderName": r["defender_name"],
+                "stars": r["stars"],
+                "pct": r["pct"],
+                "gold": r["gold"],
+                "elx": r["elx"],
+                "cupDelta": r["cup_delta"],
+                "isRevenge": bool(r["is_revenge"]),
+                "ts": r["created_at"],
+            }
+            for r in DB.execute("SELECT * FROM clash_logs WHERE attacker_uid=? ORDER BY id DESC LIMIT 15", (u["uid"],)).fetchall()
+        ]
+        return json_response(200, {"ok": True, "defenses": defs, "attacks": atks})
+
+    # Global Sky Ladder, Co-op Bond & 3D Clash Citadels Leaderboard
     if path == "/api/leaderboard":
         ladder = [
             {
@@ -783,7 +1037,24 @@ async def handle_http_api(method: str, path: str, query: dict, headers: dict, bo
                 "SELECT uid, nickname, level, bond_xp, pet_stage FROM users ORDER BY bond_xp DESC, xp DESC LIMIT 20"
             ).fetchall()
         ]
-        return json_response(200, {"ok": True, "onlineCount": len(WS_CLIENTS), "ladder": ladder, "bonds": bonds})
+        clash_top = []
+        for r in DB.execute(
+            "SELECT uid, nickname, provider, hall_lv, trophies, pet_stage, layout_json FROM clash_bases ORDER BY trophies DESC, hall_lv DESC LIMIT 20"
+        ).fetchall():
+            try:
+                lay = json.loads(r["layout_json"])
+            except Exception:
+                lay = []
+            clash_top.append({
+                "uid": r["uid"],
+                "nickname": r["nickname"],
+                "provider": r["provider"],
+                "hallLv": r["hall_lv"],
+                "trophies": r["trophies"],
+                "petStage": r["pet_stage"],
+                "buildings": lay,
+            })
+        return json_response(200, {"ok": True, "onlineCount": len(WS_CLIENTS), "ladder": ladder, "bonds": bonds, "clash": clash_top})
 
     # App Store Mandatory Account Deletion Endpoint
     if path == "/api/account/delete" and method == "POST":
@@ -793,6 +1064,8 @@ async def handle_http_api(method: str, path: str, query: dict, headers: dict, bo
         uid = u["uid"]
         DB.execute("UPDATE users SET partner_uid='' WHERE partner_uid=?", (uid,))
         DB.execute("DELETE FROM gifts WHERE from_uid=? OR to_uid=?", (uid, uid))
+        DB.execute("DELETE FROM clash_bases WHERE uid=?", (uid,))
+        DB.execute("DELETE FROM clash_logs WHERE attacker_uid=? OR defender_uid=?", (uid, uid))
         DB.execute("DELETE FROM sessions WHERE uid=?", (uid,))
         DB.execute("DELETE FROM users WHERE uid=?", (uid,))
         DB.commit()
